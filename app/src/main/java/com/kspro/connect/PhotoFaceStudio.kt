@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun PhotoFaceStudio() {
+fun PhotoFaceStudio(onCheck: (android.graphics.Bitmap) -> Unit, transferStatus: String) {
     val context = LocalContext.current
     var photo by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var message by remember { mutableStateOf("Choose a photo to preview it on the KS Pro portrait display.") }
@@ -87,11 +87,12 @@ fun PhotoFaceStudio() {
             Text("Clear preview")
         }
         Spacer(Modifier.height(8.dp))
-        Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) {
-            Text("Transfer to watch · protocol verification pending")
+        Button(onClick = { photo?.let(onCheck) }, enabled = photo != null, modifier = Modifier.fillMaxWidth()) {
+            Text("Check watch-face compatibility")
         }
+        Text(transferStatus, color = Color(0xFF9CE9DE), fontSize = 11.sp)
         Text(
-            "Photo preview is ready. Watch transfer stays disabled until the KS Pro-specific file package and transfer handshake are verified.",
+            "This first check only asks the watch whether it recognizes the photo format. It does not upload or change the current watch face.",
             color = Color(0xFFFFC978), fontSize = 11.sp
         )
     }
