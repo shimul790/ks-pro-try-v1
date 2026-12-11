@@ -13,6 +13,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.core.content.ContextCompat
@@ -161,7 +164,7 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
                 }
                 Text("NEARBY DEVICES", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
                 LazyColumn(Modifier.weight(1f)) {
-                    items(devices) { device ->
+                    lazyItems(devices) { device ->
                         Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = panel)) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
@@ -200,7 +203,7 @@ private fun FacePreview(face: Face, modifier: Modifier = Modifier) {
             drawCircle(face.color, 4.dp.toPx(), Offset(cx, cy))
         } else {
             if (face.animated) {
-                rotate(angle, Offset(cx, cy)) { drawCircle(face.color.copy(alpha = .8f), radius, Offset(cx, cy), style = Stroke(3.dp.toPx())) }
+                rotate(degrees = angle, pivot = Offset(cx, cy)) { drawCircle(face.color.copy(alpha = .8f), radius, Offset(cx, cy), style = Stroke(3.dp.toPx())) }
                 drawCircle(face.color.copy(alpha = .2f), radius*.68f, Offset(cx, cy), style = Stroke(2.dp.toPx()))
                 drawCircle(face.color, 5.dp.toPx(), Offset(cx + kotlin.math.cos(Math.toRadians(angle.toDouble())).toFloat()*radius*.8f, cy + kotlin.math.sin(Math.toRadians(angle.toDouble())).toFloat()*radius*.8f))
             }
