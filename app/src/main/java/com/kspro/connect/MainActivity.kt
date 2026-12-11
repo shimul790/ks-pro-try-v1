@@ -2,11 +2,13 @@ package com.kspro.connect
 
 import android.Manifest
 import android.bluetooth.*
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.le.*
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,6 +60,7 @@ class MainActivity : ComponentActivity() {
     private val devices = mutableStateListOf<BluetoothDevice>()
     private var connection by mutableStateOf("Not connected")
     private var scanning by mutableStateOf(false)
+    private var protocolLog by mutableStateOf(listOf<String>())
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(type: Int, result: ScanResult) {
             val d = result.device
@@ -70,7 +73,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { AppScreen(connection, scanning, devices, ::requestScan, ::connectWatch) }
+        setContent { AppScreen(connection, scanning, devices, protocolLog, ::requestScan, ::connectWatch) }
     }
     private fun requestScan() {
         val required = if (Build.VERSION.SDK_INT >= 31)
@@ -103,15 +106,94 @@ class MainActivity : ComponentActivity() {
                 }
             }
             override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-                runOnUiThread { connection = if (status == BluetoothGatt.GATT_SUCCESS) "Connected · ${g.services.size} GATT services discovered" else "Connected; service discovery failed" }
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    runOnUiThread { connection = "Connected; service discovery failed ($status)" }
+                    return
+                }
+                val service = g.getService(KsProProtocol.SERVICE_UUID)
+                runOnUiThread {
+                    connection = if (service != null) "KS Pro protocol service found · enabling notifications" else "Connected · ${g.services.size} services; KS Pro service not found"
+                    addLog("GATT services: ${g.services.size}")
+                    if (service == null) addLog("Missing service 0x6006")
+                }
+                if (service != null) enableNotification(g, service, KsProProtocol.RESPONSE)
+            }
+
+            @Suppress("MissingPermission", "DEPRECATION")
+            override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    addLog("Notification setup failed: ${descriptor.characteristic.uuid} ($status)")
+                    return
+                }
+                when (descriptor.characteristic.uuid) {
+                    KsProProtocol.RESPONSE -> {
+                        addLog("0x8002 notifications enabled")
+                        g.getService(KsProProtocol.SERVICE_UUID)?.let { enableNotification(g, it, KsProProtocol.WATCH_PUSH) }
+                    }
+                    KsProProtocol.WATCH_PUSH -> {
+                        addLog("0x8004 notifications enabled")
+                        runOnUiThread { connection = "Connected · KS Pro protocol ready" }
+                        sendBatteryQuery(g)
+                    }
+                }
+            }
+
+            @Suppress("DEPRECATION")
+            override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+                characteristic.value?.let { handleProtocolPacket(characteristic.uuid, it) }
+            }
+
+            override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+                handleProtocolPacket(characteristic.uuid, value)
             }
         }, BluetoothDevice.TRANSPORT_LE)
     }
+
+    @Suppress("MissingPermission", "DEPRECATION")
+    private fun enableNotification(g: BluetoothGatt, service: BluetoothGattService, uuid: UUID) {
+        val ch = service.getCharacteristic(uuid)
+        if (ch == null) { addLog("Missing characteristic $uuid"); return }
+        val cccd = ch.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
+        if (cccd == null) { addLog("Missing CCCD for $uuid"); return }
+        g.setCharacteristicNotification(ch, true)
+        cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+        if (!g.writeDescriptor(cccd)) addLog("Could not queue notification setup for $uuid")
+    }
+
+    @Suppress("MissingPermission", "DEPRECATION")
+    private fun sendBatteryQuery(g: BluetoothGatt) {
+        val service = g.getService(KsProProtocol.SERVICE_UUID) ?: return
+        val command = service.getCharacteristic(KsProProtocol.COMMAND) ?: return
+        val response = service.getCharacteristic(KsProProtocol.RESPONSE) ?: return
+        command.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        command.value = KsProProtocol.frame(0x08, 0x70, byteArrayOf(0x00))
+        val queued = g.writeCharacteristic(command)
+        if (queued) {
+            response.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            response.value = byteArrayOf(0x03)
+            g.writeCharacteristic(response)
+            addLog("Sent safe battery query")
+        } else addLog("Battery query could not be queued")
+    }
+
+    private fun handleProtocolPacket(uuid: UUID, bytes: ByteArray) {
+        val label = if (uuid == KsProProtocol.RESPONSE) "0x8002" else "0x8004"
+        addLog("$label ← ${KsProProtocol.hex(bytes)}")
+        if (bytes.size >= 8 && bytes[0] == 0x6F.toByte() && bytes[1] == 0x08.toByte()) {
+            val battery = bytes[5].toInt() and 0xFF
+            if (battery in 0..100) runOnUiThread { connection = "Connected · KS Pro · Battery $battery%" }
+        }
+    }
+
+    private fun addLog(line: String) {
+        runOnUiThread { protocolLog = (protocolLog + line).takeLast(12) }
+    }
+
     override fun onDestroy() { gatt?.close(); super.onDestroy() }
 }
 
 @Composable
-private fun AppScreen(connection: String, scanning: Boolean, devices: List<BluetoothDevice>, scan: () -> Unit, connect: (BluetoothDevice) -> Unit) {
+private fun AppScreen(connection: String, scanning: Boolean, devices: List<BluetoothDevice>, protocolLog: List<String>, scan: () -> Unit, connect: (BluetoothDevice) -> Unit) {
     var page by remember { mutableStateOf("Studio") }
     var selected by remember { mutableIntStateOf(0) }
     var filter by remember { mutableStateOf("All") }
@@ -177,6 +259,14 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
                     }
                 }
                 Text("Watch-face transfer is locked until the KS Pro file format and Bluetooth transfer protocol are verified. No unverified data is written to your watch.", color = Color(0xFFFFC978), fontSize = 11.sp)
+                if (protocolLog.isNotEmpty()) {
+                    Text("LIVE BLE DIAGNOSTICS", color = mint, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+                    Card(colors = CardDefaults.cardColors(containerColor = panel), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp)) {
+                            protocolLog.takeLast(6).forEach { Text(it, color = Color.LightGray, fontSize = 10.sp) }
+                        }
+                    }
+                }
             }
             Text("KS Pro · Firmware 1.0.0(14) · Square display", color = Color.Gray, fontSize = 10.sp)
         }
