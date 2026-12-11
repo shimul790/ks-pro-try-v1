@@ -38,7 +38,7 @@ object KsProProtocolSelfTest {
             KsProProxiedHex(KsProOtaProtocol.enterOta(byteArrayOf(1, 2, 3, 4))) ==
                 "6F-0E-71-05-00-00-01-02-03-04-8F"
         }
-        results
+        return results
     }
 
     private fun KsProProxiedHex(bytes: ByteArray) = KsProProtocol.hex(bytes)
