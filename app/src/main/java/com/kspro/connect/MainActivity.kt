@@ -488,7 +488,7 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
                     Icon(Icons.Default.Upload, null); Spacer(Modifier.width(8.dp)); Text("Connect watch")
                 }
             } else if (page == "Photo Face") {
-                PhotoFaceStudio(onCheck = checkPhotoFace, transferStatus = faceProbeStatus)
+                PhotoFaceStudio(onCheck = checkPhotoFace, transferStatus = faceProbeStatus, shareDiagnostics = shareDiagnostics)
             } else {
                 Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.padding(14.dp)) {
