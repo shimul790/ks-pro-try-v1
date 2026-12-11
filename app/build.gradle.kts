@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
  namespace="com.kspro.connect"
  compileSdk=35
- defaultConfig { applicationId="com.kspro.connect"; minSdk=26; targetSdk=35; versionCode=7; versionName="0.4.1"; buildConfigField("String", "GIT_COMMIT", "\"ab1bdac\"") }
+ defaultConfig { applicationId="com.kspro.connect"; minSdk=26; targetSdk=35; versionCode=8; versionName="0.5.0"; buildConfigField("String", "GIT_COMMIT", "\"ab1bdac\"") }
  buildFeatures { compose=true; buildConfig=true }
  compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget="17" }
