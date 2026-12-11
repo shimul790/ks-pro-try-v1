@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private var rssiSummary by mutableStateOf("Not measured")
     private var batterySummary by mutableStateOf("Not received")
     private var otaAddressSummary by mutableStateOf("Not queried")
+    private var latestOtaAddress: ByteArray? = null
     private val otaAddressAccumulator = KsProProtocol.FrameAccumulator()
     private val readableQueue = mutableListOf<BluetoothGattCharacteristic>()
     private var readableIndex = 0
@@ -273,10 +274,23 @@ class MainActivity : ComponentActivity() {
 
     private fun checkPhotoFace(source: android.graphics.Bitmap) {
         try {
-            val encoded = WatchFaceImageEncoder.buildImagePayload(source, 1)
-            val output = java.io.File(filesDir, "kspro-410x502-preview.uface-payload")
+            val address = latestOtaAddress
+            val encoded = if (address != null) WatchFaceImageEncoder.buildPackage(source, address, 1)
+                else WatchFaceImageEncoder.buildImagePayload(source, 1)
+            val output = java.io.File(filesDir, if (address != null) "kspro-watchface-id1.uface" else "kspro-410x502-preview.uface-payload")
             output.writeBytes(encoded.imagePayload)
-            faceProbeStatus = "UFACE image payload prepared: 410×502 main + 410×502 thumbnail · ${encoded.imagePayload.size} bytes · CRC16=${"%04X".format(encoded.mainCrc16)}. Saved locally; not sent to watch."
+            if (address != null) {
+                val settings = KsProOtaProtocol.settingsPacket(KsProOtaProtocol.IMAGE_TYPE_PICTURE, encoded.imagePayload)
+                val upload = KsProOtaProtocol.uploadCommand(KsProOtaProtocol.dataPayload(encoded.imagePayload).size.toLong())
+                val chunks = KsProOtaProtocol.chunks(encoded.imagePayload)
+                faceProbeStatus = "UFACE package + OTA plan prepared · ${encoded.imagePayload.size} bytes · ${chunks.size} chunks · CRC16=${"%04X".format(encoded.mainCrc16)}. Saved locally; not transmitted."
+                addLog("OTA PLAN READY · address=${KsProProtocol.hex(address)} · enter=${KsProProtocol.hex(KsProOtaProtocol.enterOta(address))}")
+                addLog("OTA SETTINGS · ${KsProProtocol.hex(settings)}")
+                addLog("OTA UPLOAD · ${KsProProtocol.hex(upload)} · chunks=${chunks.size} · chunkSize=2048")
+                addLog("OTA FINAL COMMANDS · CRC_CHECK=${KsProProtocol.hex(KsProOtaProtocol.crcCheckCommand())} · END=${KsProProtocol.hex(KsProOtaProtocol.endCommand())}")
+            } else {
+                faceProbeStatus = "UFACE image payload prepared: 410×502 main + 410×502 thumbnail · ${encoded.imagePayload.size} bytes · CRC16=${"%04X".format(encoded.mainCrc16)}. Read OTA address first to create full package. Saved locally; not sent."
+            }
             addLog("UFACE ENCODE OK · size=${encoded.imagePayload.size} · mainCRC16=${"%04X".format(encoded.mainCrc16)} · dither=not available in extracted Smali constants")
             addLog("DIMENSION HEADER · ${KsProProtocol.hex(WatchFaceImageEncoder.dimensionHeader(410, 502))}")
         } catch (e: Exception) {
@@ -338,7 +352,8 @@ class MainActivity : ComponentActivity() {
                         runOnUiThread { otaAddressSummary = "Malformed GetOtaAddress response: ${KsProProtocol.hex(frame)}" }
                         addLog("GET_OTA_ADDRESS PARSE FAILED · ${KsProProtocol.hex(frame)}")
                     } else {
-                        val addressText = parsed.address?.let { KsProProtocol.hex(it.copyOfRange(0, 4)) } ?: "FF FF FF FF / no address"
+                        latestOtaAddress = parsed.address?.copyOfRange(0, 4)
+                        val addressText = latestOtaAddress?.let { KsProProtocol.hex(it) } ?: "FF FF FF FF / no address"
                         runOnUiThread { otaAddressSummary = "Response status=0x%02X · address=%s".format(parsed.statusByte, addressText) }
                         addLog("GET_OTA_ADDRESS RESPONSE · status=0x%02X · address=%s".format(parsed.statusByte, addressText))
                     }
@@ -421,6 +436,7 @@ class MainActivity : ComponentActivity() {
             appendLine("RSSI: " + rssiSummary)
             appendLine("Battery: " + batterySummary)
             appendLine("GetOtaAddress: " + otaAddressSummary)
+            appendLine("Last OTA address bytes: " + (latestOtaAddress?.let { KsProProtocol.hex(it) } ?: "not available"))
             appendLine("Watch-face dimensions: main=410x502, thumbnail=410x502")
             appendLine("UFACE dithering matrix recovered: " + WatchFaceImageEncoder.DITHER_MATRIX_VERIFIED)
             appendLine("UFACE dimension header test: " + KsProProtocol.hex(WatchFaceImageEncoder.dimensionHeader(410, 502)))
