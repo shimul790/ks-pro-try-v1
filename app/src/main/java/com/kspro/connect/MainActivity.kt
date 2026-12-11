@@ -280,7 +280,7 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
             Text("KS PRO CONNECT", color = mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
             Text("Your watch. Your style.", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Studio", "Connect").forEach { tab -> FilterChip(selected = page == tab, onClick = { page = tab }, label = { Text(tab) }) }
+                listOf("Studio", "Photo Face", "Connect").forEach { tab -> FilterChip(selected = page == tab, onClick = { page = tab }, label = { Text(tab) }) }
             }
             if (page == "Studio") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -304,6 +304,8 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
                 Button(onClick = { page = "Connect" }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Upload, null); Spacer(Modifier.width(8.dp)); Text("Connect watch")
                 }
+            } else if (page == "Photo Face") {
+                PhotoFaceStudio()
             } else {
                 Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.padding(14.dp)) {
