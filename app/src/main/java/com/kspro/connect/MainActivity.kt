@@ -66,6 +66,9 @@ class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var scanTimeout: Runnable? = null
     private var protocolLog by mutableStateOf(listOf<String>())
+    private var faceProbeStatus by mutableStateOf("Select a photo and connect to the watch to check compatibility.")
+    private var pendingFaceProbe by mutableStateOf(false)
+    private var pendingFaceCrc: Int = 0
     private val diagnosticFile by lazy { java.io.File(filesDir, "kspro-diagnostics.log") }
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(type: Int, result: ScanResult) {
@@ -81,7 +84,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         installCrashCapture()
         addLog("App started · Android " + Build.VERSION.RELEASE + " · " + Build.MANUFACTURER + " " + Build.MODEL)
-        setContent { AppScreen(connection, scanning, devices, protocolLog, ::requestScan, ::connectWatch, ::shareDiagnostics) }
+        setContent { AppScreen(connection, scanning, devices, protocolLog, ::requestScan, ::connectWatch, ::shareDiagnostics, ::checkPhotoFace, faceProbeStatus) }
     }
     private fun requestScan() {
         val required = if (Build.VERSION.SDK_INT >= 31)
@@ -221,10 +224,84 @@ class MainActivity : ComponentActivity() {
         } else addLog("Battery query could not be queued")
     }
 
+    @Suppress("MissingPermission", "DEPRECATION")
+    private fun checkPhotoFace(source: android.graphics.Bitmap) {
+        val g = gatt
+        if (g == null || !connection.startsWith("Connected")) {
+            faceProbeStatus = "Connect the watch first, then run the compatibility check."
+            return
+        }
+        if (pendingFaceProbe) {
+            faceProbeStatus = "A watch-face check is already waiting for a response."
+            return
+        }
+        try {
+            val crc = WatchFaceImageEncoder.crc16(WatchFaceImageEncoder.makePixelPayload(source))
+            val service = g.getService(KsProProtocol.SERVICE_UUID)
+            val command = service?.getCharacteristic(KsProProtocol.COMMAND)
+            val response = service?.getCharacteristic(KsProProtocol.RESPONSE)
+            if (command == null || response == null) {
+                faceProbeStatus = "KS Pro command channel is not available."
+                return
+            }
+            pendingFaceCrc = crc
+            pendingFaceProbe = true
+            faceProbeStatus = "Checking watch-face support safely…"
+            command.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            command.value = KsProProtocol.frame(0x20, 0x70, byteArrayOf((crc and 0xFF).toByte(), ((crc shr 8) and 0xFF).toByte()))
+            if (!g.writeCharacteristic(command)) {
+                pendingFaceProbe = false
+                faceProbeStatus = "Could not queue the compatibility request."
+                return
+            }
+            addLog("WATCHFACE CHECK TX · CRC16=0x%04X · %s".format(crc, KsProProtocol.hex(command.value)))
+            mainHandler.postDelayed({
+                if (gatt === g && pendingFaceProbe) {
+                    response.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    response.value = byteArrayOf(0x03)
+                    addLog(if (g.writeCharacteristic(response)) "WATCHFACE CHECK ACK kick queued" else "WATCHFACE CHECK ACK kick failed")
+                }
+            }, 120)
+        } catch (e: Exception) {
+            pendingFaceProbe = false
+            faceProbeStatus = "Compatibility check error: ${e.message ?: "unknown"}"
+            addLog("WATCHFACE CHECK ERROR · ${e.message}")
+        }
+    }
+
     private fun handleProtocolPacket(uuid: UUID, bytes: ByteArray) {
         val label = if (uuid == KsProProtocol.RESPONSE) "0x8002" else "0x8004"
         addLog("$label ← ${KsProProtocol.hex(bytes)}")
-        // Keep raw packets visible until the KS Pro battery field is verified; do not guess a percentage.
+        if (uuid == KsProProtocol.RESPONSE && pendingFaceProbe && bytes.size >= 11 &&
+            (bytes[0].toInt() and 0xFF) == 0x6F &&
+            (bytes[1].toInt() and 0xFF) == 0x20 &&
+            (bytes[2].toInt() and 0xFF) == 0x80) {
+            val length = (bytes[3].toInt() and 0xFF) or ((bytes[4].toInt() and 0xFF) shl 8)
+            if (length == 5 && bytes.size >= 11) {
+                // The Appscomm response encodes the first byte as a signed Java byte,
+                // then masks it to 12 bits. Preserve that exact decoding.
+                val slotToken = bytes[5].toInt() and 0x0FFF
+                val address = (bytes[6].toLong() and 0xFF) or
+                    ((bytes[7].toLong() and 0xFF) shl 8) or
+                    ((bytes[8].toLong() and 0xFF) shl 16) or
+                    ((bytes[9].toLong() and 0xFF) shl 24)
+                faceProbeStatus = if (slotToken == 0) {
+                    "Watch reports this photo is already installed (OTA address 0x%08X).".format(address)
+                } else {
+                    "Watch answered the photo check · token $slotToken · OTA address 0x%08X. Transfer compatibility is promising, not yet proven.".format(address)
+                }
+                pendingFaceProbe = false
+                addLog("WATCHFACE CHECK RESULT · token=$slotToken · address=0x%08X".format(address))
+            }
+        } else if (uuid == KsProProtocol.RESPONSE && pendingFaceProbe && bytes.size >= 8 &&
+            (bytes[0].toInt() and 0xFF) == 0x6F &&
+            (bytes[1].toInt() and 0xFF) == 0x01 &&
+            (bytes[2].toInt() and 0xFF) == 0x81 &&
+            (bytes[5].toInt() and 0xFF) == 0x20) {
+            val status = bytes[6].toInt() and 0xFF
+            faceProbeStatus = "Watch acknowledged the request (status $status), but did not return an OTA address."
+            pendingFaceProbe = false
+        }
     }
 
     private fun addLog(line: String) {
@@ -270,7 +347,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppScreen(connection: String, scanning: Boolean, devices: List<BluetoothDevice>, protocolLog: List<String>, scan: () -> Unit, connect: (BluetoothDevice) -> Unit, shareDiagnostics: () -> Unit) {
+private fun AppScreen(connection: String, scanning: Boolean, devices: List<BluetoothDevice>, protocolLog: List<String>, scan: () -> Unit, connect: (BluetoothDevice) -> Unit, shareDiagnostics: () -> Unit, checkPhotoFace: (android.graphics.Bitmap) -> Unit, faceProbeStatus: String) {
     var page by remember { mutableStateOf("Studio") }
     var selected by remember { mutableIntStateOf(0) }
     var filter by remember { mutableStateOf("All") }
@@ -305,7 +382,7 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
                     Icon(Icons.Default.Upload, null); Spacer(Modifier.width(8.dp)); Text("Connect watch")
                 }
             } else if (page == "Photo Face") {
-                PhotoFaceStudio()
+                PhotoFaceStudio(onCheck = checkPhotoFace, transferStatus = faceProbeStatus)
             } else {
                 Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.padding(14.dp)) {
