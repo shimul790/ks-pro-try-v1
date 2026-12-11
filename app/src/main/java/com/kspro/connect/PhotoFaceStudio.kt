@@ -88,11 +88,11 @@ fun PhotoFaceStudio(onCheck: (android.graphics.Bitmap) -> Unit, transferStatus: 
         }
         Spacer(Modifier.height(8.dp))
         Button(onClick = { photo?.let(onCheck) }, enabled = photo != null, modifier = Modifier.fillMaxWidth()) {
-            Text("Check watch-face compatibility")
+            Text("Protocol check unavailable")
         }
         Text(transferStatus, color = Color(0xFF9CE9DE), fontSize = 11.sp)
         Text(
-            "Experimental protocol probe only. KS Pro support is not confirmed; this does not upload or change the current watch face.",
+            "Watch-face transfer is disabled until the official KS Pro protocol is decoded and verified. This preview never sends data to the watch.",
             color = Color(0xFFFFC978), fontSize = 11.sp
         )
     }
