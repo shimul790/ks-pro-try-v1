@@ -5,6 +5,7 @@ import android.bluetooth.*
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.le.*
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -65,19 +66,22 @@ class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var scanTimeout: Runnable? = null
     private var protocolLog by mutableStateOf(listOf<String>())
+    private val diagnosticFile by lazy { java.io.File(filesDir, "kspro-diagnostics.log") }
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(type: Int, result: ScanResult) {
             val d = result.device
             if (devices.none { it.address == d.address }) devices.add(d)
         }
-        override fun onScanFailed(code: Int) { scanning = false; connection = "Scan failed: $code" }
+        override fun onScanFailed(code: Int) { scanning = false; connection = "Scan failed: $code"; addLog("BLE scan failed · code=" + code) }
     }
     private val permissionRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (it.values.all { granted -> granted }) startScan() else connection = "Bluetooth permission required"
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { AppScreen(connection, scanning, devices, protocolLog, ::requestScan, ::connectWatch) }
+        installCrashCapture()
+        addLog("App started · Android " + Build.VERSION.RELEASE + " · " + Build.MANUFACTURER + " " + Build.MODEL)
+        setContent { AppScreen(connection, scanning, devices, protocolLog, ::requestScan, ::connectWatch, ::shareDiagnostics) }
     }
     private fun requestScan() {
         val required = if (Build.VERSION.SDK_INT >= 31)
@@ -201,14 +205,49 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun addLog(line: String) {
-        runOnUiThread { protocolLog = (protocolLog + line).takeLast(12) }
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        val entry = stamp + " | " + line
+        try {
+            diagnosticFile.appendText(entry + "\n")
+            val lines = diagnosticFile.readLines()
+            if (lines.size > 250) diagnosticFile.writeText(lines.takeLast(250).joinToString("\n", postfix = "\n"))
+        } catch (_: Exception) {}
+        runOnUiThread { protocolLog = (protocolLog + entry).takeLast(20) }
+    }
+
+    private fun installCrashCapture() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try { diagnosticFile.appendText("\n=== FATAL CRASH ===\n" + thread.name + "\n" + android.util.Log.getStackTraceString(error) + "\n") } catch (_: Exception) {}
+            previous?.uncaughtException(thread, error)
+        }
+    }
+
+    private fun shareDiagnostics() {
+        val report = buildString {
+            appendLine("KS Pro Connect Diagnostic Report")
+            appendLine("App: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")")
+            appendLine("Android: " + Build.VERSION.RELEASE + " / SDK " + Build.VERSION.SDK_INT)
+            appendLine("Phone: " + Build.MANUFACTURER + " " + Build.MODEL)
+            appendLine("Connection: " + connection)
+            appendLine("Recent BLE events:")
+            appendLine(protocolLog.joinToString("\n"))
+            appendLine("Saved log and crash trace:")
+            if (diagnosticFile.exists()) appendLine(diagnosticFile.readText()) else appendLine("No saved log")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "KS Pro Connect diagnostic report")
+            putExtra(Intent.EXTRA_TEXT, report.take(90000))
+        }
+        startActivity(Intent.createChooser(intent, "Share diagnostic report"))
     }
 
     override fun onDestroy() { scanTimeout?.let { mainHandler.removeCallbacks(it) }; gatt?.close(); super.onDestroy() }
 }
 
 @Composable
-private fun AppScreen(connection: String, scanning: Boolean, devices: List<BluetoothDevice>, protocolLog: List<String>, scan: () -> Unit, connect: (BluetoothDevice) -> Unit) {
+private fun AppScreen(connection: String, scanning: Boolean, devices: List<BluetoothDevice>, protocolLog: List<String>, scan: () -> Unit, connect: (BluetoothDevice) -> Unit, shareDiagnostics: () -> Unit) {
     var page by remember { mutableStateOf("Studio") }
     var selected by remember { mutableIntStateOf(0) }
     var filter by remember { mutableStateOf("All") }
@@ -274,6 +313,7 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
                     }
                 }
                 Text("Watch-face transfer is locked until the KS Pro file format and Bluetooth transfer protocol are verified. No unverified data is written to your watch.", color = Color(0xFFFFC978), fontSize = 11.sp)
+                Button(onClick = shareDiagnostics, modifier = Modifier.fillMaxWidth()) { Text("Share diagnostic report") }
                 if (protocolLog.isNotEmpty()) {
                     Text("LIVE BLE DIAGNOSTICS", color = mint, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
                     Card(colors = CardDefaults.cardColors(containerColor = panel), modifier = Modifier.fillMaxWidth()) {
