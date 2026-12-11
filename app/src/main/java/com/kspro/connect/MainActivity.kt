@@ -69,6 +69,13 @@ class MainActivity : ComponentActivity() {
     private var faceProbeStatus by mutableStateOf("Select a photo and connect to the watch to check compatibility.")
     private var pendingFaceProbe by mutableStateOf(false)
     private var pendingFaceCrc: Int = 0
+    private var gattSummary by mutableStateOf("Not collected yet")
+    private var deviceSummary by mutableStateOf("No device selected")
+    private var mtuSummary by mutableStateOf("Default MTU")
+    private var rssiSummary by mutableStateOf("Not measured")
+    private var batterySummary by mutableStateOf("Not received")
+    private val readableQueue = mutableListOf<BluetoothGattCharacteristic>()
+    private var readableIndex = 0
     private val diagnosticFile by lazy { java.io.File(filesDir, "kspro-diagnostics.log") }
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(type: Int, result: ScanResult) {
@@ -127,6 +134,8 @@ class MainActivity : ComponentActivity() {
         scanning = false
         connection = "Connecting to ${device.name ?: "KS Pro"}…"
         gatt?.close()
+        deviceSummary = "Name=${device.name ?: "Unknown"} · Bond=${device.bondState} · Type=${device.type}"
+        addLog("CONNECT TARGET · ${deviceSummary}")
         gatt = device.connectGatt(this, false, object : BluetoothGattCallback() {
             override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
                 runOnUiThread {
@@ -143,6 +152,7 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     connection = if (service != null) "KS Pro protocol service found · enabling notifications" else "Connected · ${g.services.size} services; KS Pro service not found"
                     addLog("GATT services discovered: ${g.services.size}")
+                    gattSummary = "Services=${g.services.size}"
                     g.services.forEach { discovered ->
                         addLog("SERVICE ${discovered.uuid}")
                         discovered.characteristics.forEach { ch ->
@@ -154,6 +164,7 @@ class MainActivity : ComponentActivity() {
                                 if (ch.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) add("INDICATE")
                             }.joinToString(",")
                             addLog("CHAR ${ch.uuid} [${props.ifEmpty { "no-properties" }}]")
+                            ch.descriptors.forEach { descriptor -> addLog("DESC ${ch.uuid} -> ${descriptor.uuid}") }
                         }
                     }
                     val ota = g.getService(KsProProtocol.OTA_SERVICE_UUID)
@@ -161,6 +172,7 @@ class MainActivity : ComponentActivity() {
                     if (service == null) addLog("Missing service 0x6006")
                 }
                 if (service != null) enableNotification(g, service, KsProProtocol.RESPONSE)
+                try { g.requestMtu(247) } catch (e: Exception) { addLog("MTU request error · ${e.message}") }
             }
 
             @Suppress("MissingPermission", "DEPRECATION")
@@ -178,6 +190,11 @@ class MainActivity : ComponentActivity() {
                         addLog("0x8004 notifications enabled")
                         runOnUiThread { connection = "Connected · KS Pro protocol ready" }
                         sendBatteryQuery(g)
+                        try { g.readRemoteRssi() } catch (e: Exception) { addLog("RSSI request error · ${e.message}") }
+                        readableQueue.clear()
+                        g.services.forEach { svc -> svc.characteristics.forEach { ch -> if (ch.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0) readableQueue.add(ch) } }
+                        readableIndex = 0
+                        mainHandler.postDelayed({ readNextCharacteristic(g) }, 350)
                     }
                 }
             }
