@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -60,6 +62,8 @@ class MainActivity : ComponentActivity() {
     private val devices = mutableStateListOf<BluetoothDevice>()
     private var connection by mutableStateOf("Not connected")
     private var scanning by mutableStateOf(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var scanTimeout: Runnable? = null
     private var protocolLog by mutableStateOf(listOf<String>())
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(type: Int, result: ScanResult) {
@@ -86,17 +90,31 @@ class MainActivity : ComponentActivity() {
     private fun startScan() {
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         if (adapter == null || !adapter.isEnabled) { connection = "Please turn Bluetooth on"; return }
+        scanTimeout?.let { mainHandler.removeCallbacks(it) }
+        try { adapter.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: Exception) {}
         devices.clear(); scanning = true; connection = "Scanning for nearby BLE devices…"
         adapter.bluetoothLeScanner?.startScan(scanCallback)
-        window.decorView.postDelayed({
-            try { adapter.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: Exception) {}
-            scanning = false
-            connection = if (devices.isEmpty()) "No BLE devices found. Keep watch awake and nearby." else "Found ${devices.size} device(s)"
-        }, 12000)
+        scanTimeout = Runnable {
+            if (scanning) {
+                try { adapter.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: Exception) {}
+                scanning = false
+                if (!connection.startsWith("Connected")) {
+                    connection = if (devices.isEmpty()) "No BLE devices found. Keep watch awake and nearby." else "Found ${devices.size} device(s)"
+                }
+            }
+        }
+        mainHandler.postDelayed(scanTimeout!!, 12000)
     }
     @Suppress("MissingPermission")
     private fun connectWatch(device: BluetoothDevice) {
-        connection = "Connecting to watch…"
+        scanTimeout?.let { mainHandler.removeCallbacks(it) }
+        scanTimeout = null
+        try {
+            val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+            adapter.bluetoothLeScanner?.stopScan(scanCallback)
+        } catch (_: Exception) {}
+        scanning = false
+        connection = "Connecting to ${device.name ?: "KS Pro"}…"
         gatt?.close()
         gatt = device.connectGatt(this, false, object : BluetoothGattCallback() {
             override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
@@ -179,17 +197,14 @@ class MainActivity : ComponentActivity() {
     private fun handleProtocolPacket(uuid: UUID, bytes: ByteArray) {
         val label = if (uuid == KsProProtocol.RESPONSE) "0x8002" else "0x8004"
         addLog("$label ← ${KsProProtocol.hex(bytes)}")
-        if (bytes.size >= 8 && bytes[0] == 0x6F.toByte() && bytes[1] == 0x08.toByte()) {
-            val battery = bytes[5].toInt() and 0xFF
-            if (battery in 0..100) runOnUiThread { connection = "Connected · KS Pro · Battery $battery%" }
-        }
+        // Keep raw packets visible until the KS Pro battery field is verified; do not guess a percentage.
     }
 
     private fun addLog(line: String) {
         runOnUiThread { protocolLog = (protocolLog + line).takeLast(12) }
     }
 
-    override fun onDestroy() { gatt?.close(); super.onDestroy() }
+    override fun onDestroy() { scanTimeout?.let { mainHandler.removeCallbacks(it) }; gatt?.close(); super.onDestroy() }
 }
 
 @Composable
