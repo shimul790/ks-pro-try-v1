@@ -262,6 +262,14 @@ class MainActivity : ComponentActivity() {
                     addLog(if (g.writeCharacteristic(response)) "WATCHFACE CHECK ACK kick queued" else "WATCHFACE CHECK ACK kick failed")
                 }
             }, 120)
+            // A probe without a reply must not leave the UI in a permanent checking state.
+            mainHandler.postDelayed({
+                if (gatt === g && pendingFaceProbe) {
+                    pendingFaceProbe = false
+                    faceProbeStatus = "No watch response. This experimental command is not verified for KS Pro; no image was uploaded."
+                    addLog("WATCHFACE CHECK TIMEOUT · no response within 8 seconds")
+                }
+            }, 8000)
         } catch (e: Exception) {
             pendingFaceProbe = false
             faceProbeStatus = "Compatibility check error: ${e.message ?: "unknown"}"
