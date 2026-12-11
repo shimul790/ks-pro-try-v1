@@ -3,6 +3,7 @@ package com.kspro.connect
 /** Packet builders and passive state decoder for the Huawo OTA sequence. */
 object KsProOtaProtocol {
     const val PIECE_SIZE = 2048
+    const val PACKETS_PER_BURST = 20
     const val IMAGE_TYPE_PICTURE = 4
     enum class AckState { SEND_SETTINGS, SEND_DATA, CHECK_CRC, NEXT_PIECE, ITEM_DONE, TRANSFER_DONE, UNKNOWN }
 
@@ -35,6 +36,17 @@ object KsProOtaProtocol {
         val payloadPerPacket = mtu - 3
         return if (pieceLength == 0) 0 else (pieceLength + payloadPerPacket - 1) / payloadPerPacket
     }
+
+    /** BLE ATT payload fragmentation for one 2048-byte OTA piece. */
+    fun fragmentPiece(piece: ByteArray, mtu: Int): List<ByteArray> {
+        require(mtu > 3)
+        val payloadPerPacket = mtu - 3
+        return piece.asList().chunked(payloadPerPacket).map { it.toByteArray() }
+    }
+
+    /** Official handler queues at most 20 BLE packets per burst, then advances sequentially. */
+    fun packetBursts(fragments: List<ByteArray>): List<List<ByteArray>> =
+        fragments.chunked(PACKETS_PER_BURST)
     fun decodeAck(bytes: ByteArray): AckState {
         if (bytes.isEmpty()) return AckState.UNKNOWN
         return when (bytes[0].toInt() and 0xFF) {
