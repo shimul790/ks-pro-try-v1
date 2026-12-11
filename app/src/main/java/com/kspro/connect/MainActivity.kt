@@ -73,7 +73,11 @@ class MainActivity : ComponentActivity() {
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(type: Int, result: ScanResult) {
             val d = result.device
-            if (devices.none { it.address == d.address }) devices.add(d)
+            if (devices.none { it.address == d.address }) {
+                devices.add(d)
+                val adv = result.scanRecord?.bytes?.let { KsProProtocol.hex(it) } ?: "none"
+                addLog("SCAN DEVICE · name=${d.name ?: "Unknown"} · RSSI=${result.rssi} dBm · bond=${d.bondState} · adv=$adv")
+            }
         }
         override fun onScanFailed(code: Int) { scanning = false; connection = "Scan failed: $code"; addLog("BLE scan failed · code=" + code) }
     }
@@ -192,13 +196,14 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-                mtuSummary = if (status == BluetoothGatt.GATT_SUCCESS) "Negotiated MTU=$mtu" else "MTU request failed · status=$status"
+                runOnUiThread { mtuSummary = if (status == BluetoothGatt.GATT_SUCCESS) "Negotiated MTU=$mtu" else "MTU request failed · status=$status" }
                 addLog("MTU RESULT · mtu=$mtu · status=$status")
             }
 
             override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) {
-                rssiSummary = if (status == BluetoothGatt.GATT_SUCCESS) "$rssi dBm" else "RSSI read failed · status=$status"
-                addLog("RSSI RESULT · $rssiSummary")
+                val resultText = if (status == BluetoothGatt.GATT_SUCCESS) "$rssi dBm" else "RSSI read failed · status=$status"
+                runOnUiThread { rssiSummary = resultText }
+                addLog("RSSI RESULT · $resultText")
             }
 
             @Suppress("DEPRECATION")
