@@ -425,6 +425,8 @@ class MainActivity : ComponentActivity() {
             appendLine("UFACE dithering matrix recovered: " + WatchFaceImageEncoder.DITHER_MATRIX_VERIFIED)
             appendLine("UFACE dimension header test: " + KsProProtocol.hex(WatchFaceImageEncoder.dimensionHeader(410, 502)))
             appendLine("OTA packet builders: enter/settings/upload/chunks/CRC-check/end available; live OTA write intentionally not enabled until ACK behavior is verified")
+            appendLine("Protocol self-tests:")
+            appendLine(KsProProtocolSelfTest.run().joinToString("\n"))
             appendLine("Bluetooth enabled: " + runCatching { (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.isEnabled }.getOrNull())
             appendLine("Permissions: " + (if (Build.VERSION.SDK_INT >= 31) "SCAN=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) + ", CONNECT=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) else "LOCATION=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)))
             appendLine("Recent BLE events:")
