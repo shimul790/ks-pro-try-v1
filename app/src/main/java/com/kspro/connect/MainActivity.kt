@@ -278,6 +278,18 @@ class MainActivity : ComponentActivity() {
     private fun handleProtocolPacket(uuid: UUID, bytes: ByteArray) {
         val label = if (uuid == KsProProtocol.RESPONSE) "0x8002" else "0x8004"
         addLog("$label NOTIFY · len=${bytes.size} · ${KsProProtocol.hex(bytes)}")
+        if (uuid == KsProProtocol.RESPONSE && bytes.size == 7 &&
+            (bytes[0].toInt() and 0xFF) == 0x6F &&
+            (bytes[1].toInt() and 0xFF) == 0x08 &&
+            (bytes[2].toInt() and 0xFF) == 0x80 &&
+            (bytes[3].toInt() and 0xFF) == 0x01 &&
+            (bytes[4].toInt() and 0xFF) == 0x00 &&
+            (bytes[6].toInt() and 0xFF) == 0x8F) {
+            val percent = bytes[5].toInt() and 0xFF
+            val parsed = if (percent <= 100) "$percent%" else "Out-of-range value $percent"
+            runOnUiThread { batterySummary = parsed }
+            addLog("BATTERY PARSED · $parsed")
+        }
         if (uuid == KsProProtocol.RESPONSE && pendingFaceProbe && bytes.size >= 11 &&
             (bytes[0].toInt() and 0xFF) == 0x6F &&
             (bytes[1].toInt() and 0xFF) == 0x20 &&
@@ -340,6 +352,7 @@ class MainActivity : ComponentActivity() {
             appendLine("GATT: " + gattSummary)
             appendLine("MTU: " + mtuSummary)
             appendLine("RSSI: " + rssiSummary)
+            appendLine("Battery: " + batterySummary)
             appendLine("Bluetooth enabled: " + runCatching { (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.isEnabled }.getOrNull())
             appendLine("Permissions: " + (if (Build.VERSION.SDK_INT >= 31) "SCAN=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) + ", CONNECT=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) else "LOCATION=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)))
             appendLine("Recent BLE events:")
