@@ -92,7 +92,7 @@ fun PhotoFaceStudio(onCheck: (android.graphics.Bitmap) -> Unit, transferStatus: 
         }
         Text(transferStatus, color = Color(0xFF9CE9DE), fontSize = 11.sp)
         Text(
-            "This first check only asks the watch whether it recognizes the photo format. It does not upload or change the current watch face.",
+            "Experimental protocol probe only. KS Pro support is not confirmed; this does not upload or change the current watch face.",
             color = Color(0xFFFFC978), fontSize = 11.sp
         )
     }
