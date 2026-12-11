@@ -74,6 +74,8 @@ class MainActivity : ComponentActivity() {
     private var mtuSummary by mutableStateOf("Default MTU")
     private var rssiSummary by mutableStateOf("Not measured")
     private var batterySummary by mutableStateOf("Not received")
+    private var otaAddressSummary by mutableStateOf("Not queried")
+    private val otaAddressAccumulator = KsProProtocol.FrameAccumulator()
     private val readableQueue = mutableListOf<BluetoothGattCharacteristic>()
     private var readableIndex = 0
     private val diagnosticFile by lazy { java.io.File(filesDir, "kspro-diagnostics.log") }
@@ -95,7 +97,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         installCrashCapture()
         addLog("App started · Android " + Build.VERSION.RELEASE + " · " + Build.MANUFACTURER + " " + Build.MODEL)
-        setContent { AppScreen(connection, scanning, devices, protocolLog, ::requestScan, ::connectWatch, ::shareDiagnostics, ::checkPhotoFace, faceProbeStatus) }
+        setContent { AppScreen(connection, scanning, devices, protocolLog, ::requestScan, ::connectWatch, ::shareDiagnostics, ::checkPhotoFace, faceProbeStatus, ::requestOtaAddress, otaAddressSummary) }
     }
     private fun requestScan() {
         val required = if (Build.VERSION.SDK_INT >= 31)
@@ -270,8 +272,41 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun checkPhotoFace(source: android.graphics.Bitmap) {
-        faceProbeStatus = "Disabled: official KS Pro watch-face protocol is not verified. No BLE command was sent."
-        addLog("WATCHFACE CHECK BLOCKED · unverified protocol; no data written")
+        try {
+            val encoded = WatchFaceImageEncoder.buildImagePayload(source, 1)
+            val output = java.io.File(filesDir, "kspro-410x502-preview.uface-payload")
+            output.writeBytes(encoded.imagePayload)
+            faceProbeStatus = "UFACE image payload prepared: 410×502 main + 410×502 thumbnail · ${encoded.imagePayload.size} bytes · CRC16=${"%04X".format(encoded.mainCrc16)}. Saved locally; not sent to watch."
+            addLog("UFACE ENCODE OK · size=${encoded.imagePayload.size} · mainCRC16=${"%04X".format(encoded.mainCrc16)} · dither=not available in extracted Smali constants")
+            addLog("DIMENSION HEADER · ${KsProProtocol.hex(WatchFaceImageEncoder.dimensionHeader(410, 502))}")
+        } catch (e: Exception) {
+            faceProbeStatus = "UFACE encode failed: ${e.message ?: e.javaClass.simpleName}"
+            addLog("UFACE ENCODE ERROR · ${android.util.Log.getStackTraceString(e)}")
+        }
+    }
+
+    @Suppress("MissingPermission", "DEPRECATION")
+    private fun requestOtaAddress() {
+        val currentGatt = gatt
+        if (currentGatt == null) {
+            otaAddressSummary = "Connect to KS Pro first."
+            addLog("GET OTA ADDRESS BLOCKED · no active GATT connection")
+            return
+        }
+        val service = currentGatt.getService(KsProProtocol.SERVICE_UUID)
+        val command = service?.getCharacteristic(KsProProtocol.COMMAND)
+        if (command == null) {
+            otaAddressSummary = "KS Pro command characteristic 0x8001 is unavailable."
+            addLog("GET OTA ADDRESS BLOCKED · missing 0x6006/0x8001")
+            return
+        }
+        val request = KsProProtocol.getOtaAddressRequest(1L)
+        otaAddressAccumulator.clear()
+        command.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        command.value = request
+        val queued = currentGatt.writeCharacteristic(command)
+        otaAddressSummary = if (queued) "GetOtaAddress request sent for watchface ID 1; waiting for response." else "Could not queue GetOtaAddress request."
+        addLog((if (queued) "TX GET_OTA_ADDRESS · " else "GET_OTA_ADDRESS QUEUE FAILED · ") + KsProProtocol.hex(request))
     }
 
     @Suppress("MissingPermission")
@@ -295,6 +330,21 @@ class MainActivity : ComponentActivity() {
     private fun handleProtocolPacket(uuid: UUID, bytes: ByteArray) {
         val label = if (uuid == KsProProtocol.RESPONSE) "0x8002" else "0x8004"
         addLog("$label NOTIFY · len=${bytes.size} · ${KsProProtocol.hex(bytes)}")
+        if (uuid == KsProProtocol.RESPONSE) {
+            otaAddressAccumulator.append(bytes).forEach { frame ->
+                if (frame.size > 1 && (frame[1].toInt() and 0xFF) == 0x1E) {
+                    val parsed = KsProProtocol.parseOtaAddressResponse(frame)
+                    if (parsed == null) {
+                        runOnUiThread { otaAddressSummary = "Malformed GetOtaAddress response: ${KsProProtocol.hex(frame)}" }
+                        addLog("GET_OTA_ADDRESS PARSE FAILED · ${KsProProtocol.hex(frame)}")
+                    } else {
+                        val addressText = parsed.address?.let { KsProProtocol.hex(it.copyOfRange(0, 4)) } ?: "FF FF FF FF / no address"
+                        runOnUiThread { otaAddressSummary = "Response status=0x%02X · address=%s".format(parsed.statusByte, addressText) }
+                        addLog("GET_OTA_ADDRESS RESPONSE · status=0x%02X · address=%s".format(parsed.statusByte, addressText))
+                    }
+                }
+            }
+        }
         if (uuid == KsProProtocol.RESPONSE && bytes.size == 7 &&
             (bytes[0].toInt() and 0xFF) == 0x6F &&
             (bytes[1].toInt() and 0xFF) == 0x08 &&
@@ -370,6 +420,11 @@ class MainActivity : ComponentActivity() {
             appendLine("MTU: " + mtuSummary)
             appendLine("RSSI: " + rssiSummary)
             appendLine("Battery: " + batterySummary)
+            appendLine("GetOtaAddress: " + otaAddressSummary)
+            appendLine("Watch-face dimensions: main=410x502, thumbnail=410x502")
+            appendLine("UFACE dithering matrix recovered: " + WatchFaceImageEncoder.DITHER_MATRIX_VERIFIED)
+            appendLine("UFACE dimension header test: " + KsProProtocol.hex(WatchFaceImageEncoder.dimensionHeader(410, 502)))
+            appendLine("OTA packet builders: enter/settings/upload/chunks/CRC-check/end available; live OTA write intentionally not enabled until ACK behavior is verified")
             appendLine("Bluetooth enabled: " + runCatching { (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.isEnabled }.getOrNull())
             appendLine("Permissions: " + (if (Build.VERSION.SDK_INT >= 31) "SCAN=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) + ", CONNECT=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) else "LOCATION=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)))
             appendLine("Recent BLE events:")
@@ -389,7 +444,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppScreen(connection: String, scanning: Boolean, devices: List<BluetoothDevice>, protocolLog: List<String>, scan: () -> Unit, connect: (BluetoothDevice) -> Unit, shareDiagnostics: () -> Unit, checkPhotoFace: (android.graphics.Bitmap) -> Unit, faceProbeStatus: String) {
+private fun AppScreen(connection: String, scanning: Boolean, devices: List<BluetoothDevice>, protocolLog: List<String>, scan: () -> Unit, connect: (BluetoothDevice) -> Unit, shareDiagnostics: () -> Unit, checkPhotoFace: (android.graphics.Bitmap) -> Unit, faceProbeStatus: String, requestOtaAddress: () -> Unit, otaAddressSummary: String) {
     var page by remember { mutableStateOf("Studio") }
     var selected by remember { mutableIntStateOf(0) }
     var filter by remember { mutableStateOf("All") }
@@ -449,6 +504,10 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
                         Button(onClick = scan, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(6.dp)); Text(if (scanning) "Scanning…" else "Scan for KS Pro")
                         }
+                        OutlinedButton(onClick = requestOtaAddress, modifier = Modifier.fillMaxWidth()) {
+                            Text("Read watch-face OTA address (ID 1)")
+                        }
+                        Text(otaAddressSummary, color = Color(0xFF9CE9DE), fontSize = 11.sp)
                     }
                 }
                 Text("NEARBY DEVICES", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
@@ -469,7 +528,7 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
                         }
                     }
                 }
-                Text("Watch-face transfer is locked until the KS Pro file format and Bluetooth transfer protocol are verified. No unverified data is written to your watch.", color = Color(0xFFFFC978), fontSize = 11.sp)
+                Text("Image encoding and verified packet builders are available. Full OTA transmission remains protected until real watch acknowledgements and retry behavior are confirmed.", color = Color(0xFFFFC978), fontSize = 11.sp)
                 Button(onClick = shareDiagnostics, modifier = Modifier.fillMaxWidth()) { Text("Share diagnostic report") }
                 if (protocolLog.isNotEmpty()) {
                     Text("LIVE BLE DIAGNOSTICS", color = mint, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
