@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun PhotoFaceStudio(onCheck: (android.graphics.Bitmap) -> Unit, transferStatus: String) {
+fun PhotoFaceStudio(onCheck: (android.graphics.Bitmap) -> Unit, transferStatus: String, shareDiagnostics: () -> Unit) {
     val context = LocalContext.current
     var photo by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var message by remember { mutableStateOf("Choose a photo to preview it on the KS Pro portrait display.") }
@@ -88,12 +88,15 @@ fun PhotoFaceStudio(onCheck: (android.graphics.Bitmap) -> Unit, transferStatus: 
         }
         Spacer(Modifier.height(8.dp))
         Button(onClick = { photo?.let(onCheck) }, enabled = photo != null, modifier = Modifier.fillMaxWidth()) {
-            Text("Protocol check unavailable")
+            Text("Encode UFACE 410 × 502")
         }
         Text(transferStatus, color = Color(0xFF9CE9DE), fontSize = 11.sp)
         Text(
-            "Watch-face transfer is disabled until the official KS Pro protocol is decoded and verified. This preview never sends data to the watch.",
+            "This creates the 410×502 main + thumbnail UFACE payload locally. No image data is transmitted to the watch yet.",
             color = Color(0xFFFFC978), fontSize = 11.sp
         )
+        OutlinedButton(onClick = shareDiagnostics, modifier = Modifier.fillMaxWidth()) {
+            Text("Create / share error report")
+        }
     }
 }
