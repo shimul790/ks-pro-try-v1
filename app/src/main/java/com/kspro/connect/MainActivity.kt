@@ -179,6 +179,29 @@ class MainActivity : ComponentActivity() {
             }
 
             @Suppress("DEPRECATION")
+            override fun onCharacteristicRead(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+                if (status == BluetoothGatt.GATT_SUCCESS) characteristic.value?.let { addLog("READ ${characteristic.uuid} = ${KsProProtocol.hex(it)}") }
+                else addLog("READ FAILED ${characteristic.uuid} · status=$status")
+                mainHandler.postDelayed({ readNextCharacteristic(g) }, 160)
+            }
+
+            override fun onCharacteristicRead(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+                if (status == BluetoothGatt.GATT_SUCCESS) addLog("READ ${characteristic.uuid} = ${KsProProtocol.hex(value)}")
+                else addLog("READ FAILED ${characteristic.uuid} · status=$status")
+                mainHandler.postDelayed({ readNextCharacteristic(g) }, 160)
+            }
+
+            override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+                mtuSummary = if (status == BluetoothGatt.GATT_SUCCESS) "Negotiated MTU=$mtu" else "MTU request failed · status=$status"
+                addLog("MTU RESULT · mtu=$mtu · status=$status")
+            }
+
+            override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) {
+                rssiSummary = if (status == BluetoothGatt.GATT_SUCCESS) "$rssi dBm" else "RSSI read failed · status=$status"
+                addLog("RSSI RESULT · $rssiSummary")
+            }
+
+            @Suppress("DEPRECATION")
             override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
                 characteristic.value?.let { handleProtocolPacket(characteristic.uuid, it) }
             }
@@ -224,62 +247,32 @@ class MainActivity : ComponentActivity() {
         } else addLog("Battery query could not be queued")
     }
 
-    @Suppress("MissingPermission", "DEPRECATION")
     private fun checkPhotoFace(source: android.graphics.Bitmap) {
-        val g = gatt
-        if (g == null || !connection.startsWith("Connected")) {
-            faceProbeStatus = "Connect the watch first, then run the compatibility check."
+        faceProbeStatus = "Disabled: official KS Pro watch-face protocol is not verified. No BLE command was sent."
+        addLog("WATCHFACE CHECK BLOCKED · unverified protocol; no data written")
+    }
+
+    @Suppress("MissingPermission")
+    private fun readNextCharacteristic(g: BluetoothGatt) {
+        if (gatt !== g || readableIndex >= readableQueue.size) {
+            if (readableQueue.isNotEmpty()) addLog("READ SWEEP COMPLETE · ${readableIndex}/${readableQueue.size} readable characteristics")
             return
         }
-        if (pendingFaceProbe) {
-            faceProbeStatus = "A watch-face check is already waiting for a response."
-            return
-        }
+        val ch = readableQueue[readableIndex++]
         try {
-            val crc = WatchFaceImageEncoder.crc16(WatchFaceImageEncoder.makePixelPayload(source))
-            val service = g.getService(KsProProtocol.SERVICE_UUID)
-            val command = service?.getCharacteristic(KsProProtocol.COMMAND)
-            val response = service?.getCharacteristic(KsProProtocol.RESPONSE)
-            if (command == null || response == null) {
-                faceProbeStatus = "KS Pro command channel is not available."
-                return
+            if (!g.readCharacteristic(ch)) {
+                addLog("READ NOT QUEUED ${ch.uuid}")
+                mainHandler.postDelayed({ readNextCharacteristic(g) }, 160)
             }
-            pendingFaceCrc = crc
-            pendingFaceProbe = true
-            faceProbeStatus = "Checking watch-face support safely…"
-            command.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            command.value = KsProProtocol.frame(0x20, 0x70, byteArrayOf((crc and 0xFF).toByte(), ((crc shr 8) and 0xFF).toByte()))
-            if (!g.writeCharacteristic(command)) {
-                pendingFaceProbe = false
-                faceProbeStatus = "Could not queue the compatibility request."
-                return
-            }
-            addLog("WATCHFACE CHECK TX · CRC16=0x%04X · %s".format(crc, KsProProtocol.hex(command.value)))
-            mainHandler.postDelayed({
-                if (gatt === g && pendingFaceProbe) {
-                    response.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                    response.value = byteArrayOf(0x03)
-                    addLog(if (g.writeCharacteristic(response)) "WATCHFACE CHECK ACK kick queued" else "WATCHFACE CHECK ACK kick failed")
-                }
-            }, 120)
-            // A probe without a reply must not leave the UI in a permanent checking state.
-            mainHandler.postDelayed({
-                if (gatt === g && pendingFaceProbe) {
-                    pendingFaceProbe = false
-                    faceProbeStatus = "No watch response. This experimental command is not verified for KS Pro; no image was uploaded."
-                    addLog("WATCHFACE CHECK TIMEOUT · no response within 8 seconds")
-                }
-            }, 8000)
         } catch (e: Exception) {
-            pendingFaceProbe = false
-            faceProbeStatus = "Compatibility check error: ${e.message ?: "unknown"}"
-            addLog("WATCHFACE CHECK ERROR · ${e.message}")
+            addLog("READ ERROR ${ch.uuid} · ${e.message}")
+            mainHandler.postDelayed({ readNextCharacteristic(g) }, 160)
         }
     }
 
     private fun handleProtocolPacket(uuid: UUID, bytes: ByteArray) {
         val label = if (uuid == KsProProtocol.RESPONSE) "0x8002" else "0x8004"
-        addLog("$label ← ${KsProProtocol.hex(bytes)}")
+        addLog("$label NOTIFY · len=${bytes.size} · ${KsProProtocol.hex(bytes)}")
         if (uuid == KsProProtocol.RESPONSE && pendingFaceProbe && bytes.size >= 11 &&
             (bytes[0].toInt() and 0xFF) == 0x6F &&
             (bytes[1].toInt() and 0xFF) == 0x20 &&
@@ -338,6 +331,12 @@ class MainActivity : ComponentActivity() {
             appendLine("Android: " + Build.VERSION.RELEASE + " / SDK " + Build.VERSION.SDK_INT)
             appendLine("Phone: " + Build.MANUFACTURER + " " + Build.MODEL)
             appendLine("Connection: " + connection)
+            appendLine("Device: " + deviceSummary)
+            appendLine("GATT: " + gattSummary)
+            appendLine("MTU: " + mtuSummary)
+            appendLine("RSSI: " + rssiSummary)
+            appendLine("Bluetooth enabled: " + runCatching { (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.isEnabled }.getOrNull())
+            appendLine("Permissions: " + (if (Build.VERSION.SDK_INT >= 31) "SCAN=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) + ", CONNECT=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) else "LOCATION=" + (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)))
             appendLine("Recent BLE events:")
             appendLine(protocolLog.joinToString("\n"))
             appendLine("Saved log and crash trace:")
