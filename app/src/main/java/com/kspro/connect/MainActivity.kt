@@ -135,7 +135,22 @@ class MainActivity : ComponentActivity() {
                 val service = g.getService(KsProProtocol.SERVICE_UUID)
                 runOnUiThread {
                     connection = if (service != null) "KS Pro protocol service found · enabling notifications" else "Connected · ${g.services.size} services; KS Pro service not found"
-                    addLog("GATT services: ${g.services.size}")
+                    addLog("GATT services discovered: ${g.services.size}")
+                    g.services.forEach { discovered ->
+                        addLog("SERVICE ${discovered.uuid}")
+                        discovered.characteristics.forEach { ch ->
+                            val props = buildList {
+                                if (ch.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0) add("READ")
+                                if (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) add("WRITE")
+                                if (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) add("WRITE_NO_RESPONSE")
+                                if (ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) add("NOTIFY")
+                                if (ch.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) add("INDICATE")
+                            }.joinToString(",")
+                            addLog("CHAR ${ch.uuid} [${props.ifEmpty { "no-properties" }}]")
+                        }
+                    }
+                    val ota = g.getService(KsProProtocol.OTA_SERVICE_UUID)
+                    addLog(if (ota == null) "OTA service 0x1530 not exposed in normal mode" else "OTA service 0x1530 PRESENT")
                     if (service == null) addLog("Missing service 0x6006")
                 }
                 if (service != null) enableNotification(g, service, KsProProtocol.RESPONSE)
@@ -191,10 +206,18 @@ class MainActivity : ComponentActivity() {
         command.value = KsProProtocol.frame(0x08, 0x70, byteArrayOf(0x00))
         val queued = g.writeCharacteristic(command)
         if (queued) {
-            response.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            response.value = byteArrayOf(0x03)
-            g.writeCharacteristic(response)
-            addLog("Sent safe battery query")
+            addLog("TX 0x8001 ${KsProProtocol.hex(command.value)}")
+            // Android's GATT stack serializes writes; give the no-response command
+            // time to leave the queue before sending the protocol ACK kick.
+            mainHandler.postDelayed({
+                if (gatt === g) {
+                    response.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    response.value = byteArrayOf(0x03)
+                    val ackQueued = g.writeCharacteristic(response)
+                    addLog(if (ackQueued) "TX 0x8002 03 · ACK kick queued" else "ACK kick could not be queued")
+                }
+            }, 120)
+            addLog("Safe battery query queued")
         } else addLog("Battery query could not be queued")
     }
 
