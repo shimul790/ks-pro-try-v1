@@ -398,6 +398,15 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
         Column(Modifier.fillMaxSize().background(bg).padding(horizontal = 16.dp, vertical = 14.dp)) {
             Text("KS PRO CONNECT", color = mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
             Text("Your watch. Your style.", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            Button(
+                onClick = { page = "Connect" },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = mint, contentColor = bg)
+            ) {
+                Icon(Icons.Default.Bluetooth, null)
+                Spacer(Modifier.width(8.dp))
+                Text("CONNECT YOUR KS PRO WATCH", fontWeight = FontWeight.Bold)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Studio", "Photo Face", "Connect").forEach { tab -> FilterChip(selected = page == tab, onClick = { page = tab }, label = { Text(tab) }) }
             }
@@ -451,7 +460,11 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
                                     Text(device.name ?: "Unknown BLE device", color = Color.White)
                                     Text(device.address, color = Color.Gray, fontSize = 10.sp)
                                 }
-                                TextButton(onClick = { connect(device) }) { Text("Connect") }
+                                Button(
+                                    onClick = { connect(device) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = mint, contentColor = bg),
+                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                                ) { Text("CONNECT", fontWeight = FontWeight.Bold) }
                             }
                         }
                     }
