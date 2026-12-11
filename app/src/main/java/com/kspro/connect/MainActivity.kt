@@ -83,13 +83,24 @@ class MainActivity : ComponentActivity() {
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(type: Int, result: ScanResult) {
             val d = result.device
+            val adv = result.scanRecord?.bytes?.let { KsProProtocol.hex(it) } ?: "none"
+            val name = runCatching { d.name }.getOrNull() ?: result.scanRecord?.deviceName ?: "Unknown"
+            val advertisesKsProService = result.scanRecord?.serviceUuids?.any { it.uuid == KsProProtocol.SERVICE_UUID } == true
+            val isKsPro = name.contains("ks pro", ignoreCase = true) || advertisesKsProService
+            if (!isKsPro) {
+                addLog("SCAN IGNORED · non-KS-Pro device name=$name · RSSI=${result.rssi} dBm · adv=$adv")
+                return
+            }
             if (devices.none { it.address == d.address }) {
                 devices.add(d)
-                val adv = result.scanRecord?.bytes?.let { KsProProtocol.hex(it) } ?: "none"
-                addLog("SCAN DEVICE · name=${d.name ?: "Unknown"} · RSSI=${result.rssi} dBm · bond=${d.bondState} · adv=$adv")
+                addLog("KS PRO CANDIDATE · name=$name · RSSI=${result.rssi} dBm · bond=${d.bondState} · service6006=$advertisesKsProService · adv=$adv")
             }
         }
-        override fun onScanFailed(code: Int) { scanning = false; connection = "Scan failed: $code"; addLog("BLE scan failed · code=" + code) }
+        override fun onScanFailed(code: Int) {
+            scanning = false
+            connection = "Scan failed: $code"
+            addLog("BLE scan failed · code=$code")
+        }
     }
     private val permissionRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (it.values.all { granted -> granted }) startScan() else connection = "Bluetooth permission required"
@@ -120,7 +131,7 @@ class MainActivity : ComponentActivity() {
                 try { adapter.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: Exception) {}
                 scanning = false
                 if (!connection.startsWith("Connected")) {
-                    connection = if (devices.isEmpty()) "No BLE devices found. Keep watch awake and nearby." else "Found ${devices.size} device(s)"
+                    connection = if (devices.isEmpty()) "No KS Pro watch found. Keep watch awake and nearby." else "Found ${devices.size} KS Pro candidate(s) · tap CONNECT"
                 }
             }
         }
@@ -141,9 +152,29 @@ class MainActivity : ComponentActivity() {
         addLog("CONNECT TARGET · ${deviceSummary}")
         gatt = device.connectGatt(this, false, object : BluetoothGattCallback() {
             override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+                addLog("GATT CONNECTION STATE · status=$status · state=$newState · device=${device.name ?: device.address}")
                 runOnUiThread {
-                    connection = if (newState == BluetoothProfile.STATE_CONNECTED) "Connected: ${device.name ?: device.address}" else "Disconnected (code $status)"
-                    if (newState == BluetoothProfile.STATE_CONNECTED) g.discoverServices()
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        connection = "GATT connection failed · status=$status"
+                        addLog("GATT CONNECTION ERROR · status=$status")
+                        if (gatt === g) gatt = null
+                        g.close()
+                    } else if (newState == BluetoothProfile.STATE_CONNECTED) {
+                        gatt = g
+                        connection = "Connected: ${device.name ?: device.address} · discovering services…"
+                        val queued = g.discoverServices()
+                        addLog(if (queued) "GATT service discovery queued" else "GATT service discovery could not be queued")
+                    } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                        connection = "Disconnected"
+                        gattSummary = "Disconnected"
+                        otaAddressSummary = "Not connected"
+                        latestOtaAddress = null
+                        if (gatt === g) gatt = null
+                        g.close()
+                        addLog("GATT DISCONNECTED · status=$status")
+                    } else {
+                        connection = "GATT state=$newState"
+                    }
                 }
             }
             override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
@@ -531,7 +562,7 @@ private fun AppScreen(connection: String, scanning: Boolean, devices: List<Bluet
                 Text("NEARBY DEVICES", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
                 LazyColumn(Modifier.weight(1f)) {
                     lazyItems(devices) { device ->
-                        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = panel)) {
+                        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { connect(device) }, colors = CardDefaults.cardColors(containerColor = panel)) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(device.name ?: "Unknown BLE device", color = Color.White)
